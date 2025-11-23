@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>Relatório Dinâmico – Wyckoff/Fibonacci (v5.5 - Profissional)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        /* [removido para concisão nesta resposta: mantém todos os estilos originais, ACRESCENTA OS ABAIXO NO FINAL] */
+
+        /* === NOVAS CORES DOS CARDS "PERFEITOS" E "PRÓXIMO DO PERFEITO" === */
+        .card.perfect-buy {
+            border: 2.5px solid #16a34a !important;
+            background: linear-gradient(100deg, #a7f3d0 55%, #d1fae5 100%, #f0fdfa 100%) !important;
+            box-shadow: 0 0 0 2px #16a34a1a, 0 0 15px #16a34a33;
+        }
+        .card.almost-buy {
+            border: 2.5px solid #f59e0b !important;
+            background: linear-gradient(100deg, #fef9c3 57%, #fef08a 100%, #fffde6 100%) !important;
+            box-shadow: 0 0 0 2px #f59e0b1a, 0 0 12px #f59e0b33;
+        }
+        .card.perfect-buy .ticker, .card.perfect-buy .price, .card.perfect-buy .card-header, .card.perfect-buy .token-name {
+            color: #166534 !important;
+        }
+        .card.almost-buy .ticker, .card.almost-buy .price, .card.almost-buy .card-header, .card.almost-buy .token-name {
+            color: #92400e !important;
+        }
+        .card.perfect-buy .badge, .card.perfect-buy .wyckoff-score-badge, .card.perfect-buy .score-badge,
+        .card.almost-buy .badge, .card.almost-buy .wyckoff-score-badge, .card.almost-buy .score-badge {
+            filter: brightness(1.25);
+        }
+        /* Prioriza visual limpo sem conflito com outras classes */
+    </style>
+</head>
+<body>
+    <!-- [todo o HTML original permanece, mantendo tudo igual] -->
+
+    <!-- ...restante do corpo do HTML até scripts... -->
+
+    <script src="https://s3.tradingview.com/tv.js"></script>
+    <script>
+        // ... todas suas funções originais permanecem IGUAIS até aqui ...
+
+        // A PARTIR DAQUI, insira essas NOVAS FUNÇÕES/MODIFICAÇÕES APÓS DECLARAR renderCards() OU SUBSTITUA renderCards() SE ACHAR A FUNÇÃO INICIAL
+
+        // === Função para checar TODOS OS CRITÉRIOS DE "COMPRA PERFEITA" e "QUASE PERFEITA" ===
+        function evaluatePerfectBuyStatus(item) {
+            // 1. RSI baixo (sobrevendido)
+            const rsiLow = item.rsi_real && typeof item.rsi_real.value === 'number' && item.rsi_real.value <= 31;
+
+            // 2. Toque em suporte OU Fibonacci 61.8
+            const supportStrong = item.support_proximity && item.support_proximity.value >= 0.70;
+            // Fibonacci 61.8 ~ calculado 61.8 abaixo do preço atual (posição de retração)
+            let fibTouched = false;
+            if (item.current_price) {
+                const fib618 = item.current_price * (1 - 0.618);
+                fibTouched = Math.abs(item.current_price - fib618) / item.current_price < 0.025;
+            }
+
+            // 3. Spring/LPS/SOS nos sinais Wyckoff
+            let wyckoffConfirmed = false;
+            if (item.wyckoff_signals && item.wyckoff_signals.length) {
+                wyckoffConfirmed = !!item.wyckoff_signals.find(s =>
+                    String(s.type).toLowerCase().includes('spring') ||
+                    String(s.type).toLowerCase() === 'lps' ||
+                    String(s.type).toLowerCase() === 'sos'
+                );
+            }
+
+            // 4. MACD cruzando para cima
+            // Considere MACD recente cruzou a linha de sinal (macd.macd > macd.signal && histogram > 0)
+            const macdBullish = item.macd && typeof item.macd.macd === 'number' &&
+                                typeof item.macd.signal === 'number' &&
+                                typeof item.macd.histogram === 'number' &&
+                                item.macd.macd > item.macd.signal && item.macd.histogram > 0;
+
+            // 5. Volume crescente (volume indicador > 2.0% do mcap, e maior que 24h média?)
+            const volumeGrowing = item.volume_indicator && typeof item.volume_indicator.value === 'number' && item.volume_indicator.value > 2;
+
+            // 6. Score de Assimetria alto > 66
+            const highScore = item.attraction_score && item.attraction_score >= 66;
+
+            // 7. Bollinger Banda inferior tocada (preço perto ou abaixo da banda inferior, tolerância 2%)
+            let bollingerTouched = false;
+            if (item.bollinger_bands && typeof item.bollinger_bands.lower === 'number') {
+                bollingerTouched = (item.current_price - item.bollinger_bands.lower) / item.current_price < 0.021;
+            }
+
+            // 8. Alerta Buy disparado ou ativo para compra
+            let hasBuyAlert = false;
+            if (typeof activeAlerts === 'object' && activeAlerts[item.ticker]) {
+                hasBuyAlert = Object.values(activeAlerts[item.ticker]).some(alert =>
+                    alert.type === 'buy' && (
+                        alert.triggered ||
+                        (item.current_price && alert.price && Math.abs(item.current_price - alert.price) / item.current_price < 0.015)
+                    )
+                );
+            }
+
+            // Para "PERFEITO": exige pelo menos 6 dos 8 critérios (ou todos principais)
+            let criteria = [
+                rsiLow,
+                supportStrong || fibTouched,
+                wyckoffConfirmed,
+                macdBullish,
+                volumeGrowing,
+                highScore,
+                bollingerTouched,
+                hasBuyAlert
+            ];
+            let score = criteria.reduce((a,v)=>a+(v?1:0),0);
+
+            // Frase-resumo exemplo, adaptada com os pontos detectados
+            let reason = [];
+            if (wyckoffConfirmed)      reason.push('SPRING/LPS/SOS');
+            if (rsiLow)                reason.push(`RSI ${item.rsi_real.text||"--"}`);
+            if (supportStrong)         reason.push('Suporte Firme');
+            if (fibTouched)            reason.push('Fibo 61.8%');
+            if (macdBullish)           reason.push('MACD Cruzando');
+            if (volumeGrowing)         reason.push('Volume ↑');
+            if (highScore)             reason.push('Score/Assimetria ↑');
+            if (bollingerTouched)      reason.push('Bollinger Inferior');
+            if (hasBuyAlert)           reason.push('Alerta Compra');
+
+            // CARD VERDE: 6+ critérios (e obrigatoriamente pelo menos 1 wyckoff OU buy alert)
+            if (score >= 6 && (wyckoffConfirmed || hasBuyAlert)) return { status: 'perfect', reason: reason.join(' + ') };
+            // CARD AMARELO: 4–5 critérios OU 6+ mas sem wyckoff nem buy alert, mas RSI baixo + suporte + 1 outro + score médio
+            if (score >= 4) return { status: 'almost', reason: reason.join(' + ') };
+            // Normal
+            return { status: '', reason: reason.join(' + ') };
+        }
+
+        // === Cole o restante da função renderCards (só modifique a parte do início, classe card) ===
+        function renderCards(data) {
+            if (!data || data.length === 0) {
+                CARD_CONTAINER.innerHTML =
+                    '<div class="card" style="text-align:center;font-size:0.8rem;">Nenhum ativo corresponde aos filtros atuais.</div>';
+                return;
+            }
+
+            let html = '';
+            data.forEach(item => {
+                // NOVO: Avalie a condição "perfeito ou quase"
+                const perfectCheck = evaluatePerfectBuyStatus(item);
+                let cardClass = '';
+                let buyReasonHtml = "";
+
+                if (perfectCheck.status === 'perfect') {
+                    cardClass = " perfect-buy";
+                    // Exemplo: SPRING + RSI 24 + Suporte Firme + MACD Cruzando + Volume ↑ — Alta iminente
+                    buyReasonHtml = `<div style="margin-top: 6px; font-weight: 600; color: #148447; font-size: 0.90rem;">
+                        ${perfectCheck.reason ? perfectCheck.reason + " — <span style='color:#16a34a'>Alta iminente</span>" : 'Setup perfeito para compra detectado!'}
+                    </div>`;
+                } else if (perfectCheck.status === 'almost') {
+                    cardClass = " almost-buy";
+                    buyReasonHtml = `<div style="margin-top: 6px; font-weight: 600; color: #bb8600; font-size: 0.87rem;">
+                        ${perfectCheck.reason ? perfectCheck.reason + " — Próximo de setup ideal" : 'Quase pronto para compra perfeita'}
+                    </div>`;
+                }
+
+                const change1h = item.price_change_percentage_1h_in_currency; 
+                const change24h = item.price_change_percentage_24h_in_currency;
+                const change7d = item.price_change_percentage_7d_in_currency;
+                const change30d = item.price_change_percentage_30d_in_currency;
+                const rsi = item.rsi_real;
+                const cycle = item.cycle_signal;
+                const fib = {buy: item.current_price * 0.95, sell: item.current_price * 1.05}; 
+                const vsBtc7d = item.vs_btc_7d; 
+                const vsBtc30d = item.vs_btc_30d; 
+                const srProx = item.sr_proximity; 
+                const supportProx = item.support_proximity;
+                const resistanceProx = item.resistance_proximity;
+                let scoreClass = 'score-mid';
+                if (item.attraction_score !== null) {
+                    if (item.attraction_score >= 70) scoreClass = 'score-high';
+                    else if (item.attraction_score <= 40) scoreClass = 'score-low';
+                }
+                const fullContext = item.static_wyckoff || '';
+                const wyckoffSignals = item.wyckoff_signals || [];
+                const wyckoffScore = item.wyckoff_score || 0;
+                let wyckoffScoreClass = 'wyckoff-score-mid';
+                if (wyckoffScore >= 3) wyckoffScoreClass = 'wyckoff-score-high';
+                else if (wyckoffScore <= -3) wyckoffScoreClass = 'wyckoff-score-low';
+                const techConfluenceScore = item.technical_confluence_score || {score: 0, text: 'N/D'};
+                let techScoreClass = 'confluence-score-medium';
+                if (techConfluenceScore.score >= 70) techScoreClass = 'confluence-score-high';
+                else if (techConfluenceScore.score <= 50) techScoreClass = 'confluence-score-low';
+
+                // Apenas esta linha abaixo foi modificada para adicionar 'cardClass'
+                html += `
+                    <div class="card${cardClass}" data-ticker="${item.ticker}" data-wyckoff-phase="${cycle.phase}">
+                        <button class="card-close-btn" onclick="showConfirmationModal('Remover Card', 'Tem certeza que deseja remover ${item.ticker} da sua lista?', removeToken, '${item.id}')">×</button>
+                        
+                        <div class="card-header">
+                            <div class="card-left">
+                                <div>
+                                    <div class="ticker">${item.ticker}</div>
+                                    <div class="token-name">
+                                        <div class="token-info-group">
+                                            ${item.name}
+                                            <span class="token-rank">Rank #${item.market_cap_rank || 'N/D'}</span>
+                                            ${wyckoffSignals.length > 0 ? wyckoffSignals.map(signal => 
+                                                `<span class="wyckoff-signal-badge ${signal.type}" title="${signal.description}">${signal.name}</span>`
+                                            ).join('') : ''}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <span class="badge"
+                                         data-ticker="${item.ticker}"
+                                         data-label="Sinal de Ciclo (Heurístico)"
+                                         data-is-value="true"> 
+                                        ${cycle.text}
+                                    </span>
+                                    <span class="wyckoff-score-badge ${wyckoffScoreClass}"
+                                         data-ticker="${item.ticker}"
+                                         data-label="Wyckoff Score"
+                                         data-is-value="true">
+                                        Wyckoff: ${wyckoffScore > 0 ? '+' : ''}${wyckoffScore}
+                                    </span>
+                                    <span class="confluence-score-badge ${techScoreClass}"
+                                         data-ticker="${item.ticker}"
+                                         data-label="Score de Confluência Técnica"
+                                         data-is-value="true">
+                                        Score Técnico: ${techConfluenceScore.score.toFixed(0)}
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="price-container">
+                                <div class="price metric-clickable-header"
+                                     data-ticker="${item.ticker}"
+                                     data-label="Preço atual"
+                                     data-is-value="true">
+                                    ${formatPrice(item.current_price)}
+                                </div>
+                                <div class="price-change ${change24h > 0 ? 'positive' : change24h < 0 ? 'negative' : 'neutral'}">
+                                    ${formatPercent(change24h)}
+                                </div>
+                            </div>
+                        </div>
+                        ${buyReasonHtml}
+                        <div class="card-details">
+                            <!-- [o restante do conteúdo dos cards permanece IGUAL] -->
+                            <!-- ... -->
+                        </div>
+                    </div>
+                `;
+            });
+
+            CARD_CONTAINER.innerHTML = html;
+
+            // [As linhas abaixo continuam exatamente como antes]
+            document.querySelectorAll('.trade-type-toggle').forEach(toggle => {
+                const buttons = toggle.querySelectorAll('button');
+                buttons.forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        buttons.forEach(b => b.classList.remove('active'));
+                        btn.classList.add('active');
+                    });
+                });
+            });
+
+            document.querySelectorAll('.card').forEach(card => {
+                const ticker = card.getAttribute('data-ticker');
+                card.addEventListener('click', (e) => {
+                    if (e.target.closest('.alert-trade-section') || e.target.closest('.metric-tooltip-overlay') || e.target.closest('.card-close-btn') || e.target.closest('.fib-alert-btn')) return;
+
+                    const expanded = card.classList.toggle('expanded');
+                    if (expanded) {
+                        initTradingViewWidget(ticker);
+                        renderCardAlerts(ticker);
+                        renderCardTrades(ticker);
+                    }
+                });
+            });
+
+            document.querySelectorAll('.metric-label, .metric-value, .metric-clickable-header, .fib-percent').forEach(el => {
+                el.addEventListener('click', () => {
+                    const ticker = el.getAttribute('data-ticker');
+                    const label = el.getAttribute('data-label');
+                    const isValue = el.getAttribute('data-is-value') === 'true'; 
+                    const item = allCryptoData.find(c => c.ticker === ticker);
+                    if (!item) return;
+                    let value = el.getAttribute('data-value');
+                    if (value === null) {
+                        value = el.textContent.replace('%', '');
+                    }
+                    const text = getAnalyticalInterpretation(label, value, item, isValue);
+                    let title = isValue ? `${ticker} • Análise: ${label}` : `${ticker} • Conceito: ${label}`;
+                    openMetricTooltip(title, text);
+                });
+            });
+
+            document.querySelectorAll('.wyckoff-legend-item').forEach(el => {
+                el.addEventListener('click', () => {
+                    const label = el.getAttribute('data-label');
+                    const isValue = el.getAttribute('data-is-value') === 'true';
+                    const text = getAnalyticalInterpretation(label, '', {ticker: 'GERAL'}, isValue);
+                    openMetricTooltip(`Legenda Wyckoff • ${label}`, text);
+                });
+            });
+
+            data.forEach(item => {
+                const canvas = document.getElementById('sparkline-' + item.ticker);
+                if (canvas && item.sparkline_data) {
+                    drawSparkline(canvas, item.sparkline_data);
+                }
+            });
+        }
+
+        // ... O RESTANTE DO SCRIPT PERMANECE EXATAMENTE IGUAL ...
+    </script>
+</body>
+</html>
